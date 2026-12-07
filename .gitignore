@@ -1,0 +1,37 @@
+# Local inputs / experiment outputs
+U-ViT/
+discr-grpo-mnist.ipynb
+data/
+datasets/
+outputs/
+exports/
+runs/
+canonical_real/
+smoke_real/
+fake_caches/
+smoke_fake_caches/
+*.pt
+*.pth
+*.ckpt
+*.npz
+*.npy
+*.zip
+*.tar*
+*.tmp
+*.log
+# Python and tools
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+.ipynb_checkpoints/
+.DS_Store
+__MACOSX/
+.env
+.env.*
+*.pem
+*.key
