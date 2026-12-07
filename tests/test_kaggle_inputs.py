@@ -454,3 +454,26 @@ def test_interrupted_real_cache_build_reuses_committed_rows(kaggle, tmp_path):
     (manifests / "dataset_metadata.json").unlink()
     with pytest.raises(ValueError, match="Refusing new selection"):
         inputs.resolve_real_data(cfg)
+
+
+def test_rejected_new_configuration_preserves_previous_weight_provenance(kaggle, tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, "project_provenance", lambda: {"commit": "synthetic", "clean": True})
+    monkeypatch.setattr(pipeline, "record_environment", lambda *a: {})
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
+    attempts = []
+    def generator(config, allow_downloads=True):
+        attempts.append(1)
+        config["checkpoint_sha256"] = "synthetic"
+        config["weights_acquisition"] = {"sha256": "synthetic", "attempt": len(attempts)}
+    monkeypatch.setattr(inputs, "resolve_generator", generator)
+    def config(seed):
+        return ExperimentConfig(mode="SMOKE", imagenet_root=str(kaggle["root"]),
+            real_data_mode="source", output_root=str(tmp_path / "experiment"), seed=seed,
+            input_root=str(kaggle["input_root"])).resolve()
+    first = config(42)
+    pipeline.initialize(first)
+    path = Path(first["output"])
+    before = {name: (path / name).read_bytes() for name in ("config.json", "weights_provenance.json")}
+    with pytest.raises(ValueError, match="scientific configuration"):
+        pipeline.initialize(config(43))
+    assert before == {name: (path / name).read_bytes() for name in before}

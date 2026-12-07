@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 
 from .artifacts import restore_snapshot
-from .common import UVIT_COMMIT, experiment_layout, read_json, repo_provenance, write_json
+from .common import UVIT_COMMIT, experiment_layout, read_json, repo_provenance
 from .imagenet_input import IMAGENET_URL, resolve_imagenet_source, standard_class_index, walk_inputs
 from .provenance import UVIT_URL
 from .real_cache import import_real_bundle, validate_real_cache, verify_manifest_bundle
@@ -126,5 +126,4 @@ def resolve_generator(config, allow_downloads=True):
     config["uvit_checkpoint"] = checkpoint
     config["checkpoint_sha256"] = info["sha256"]
     config["weights_acquisition"] = info
-    write_json(Path(config["output"]) / "weights_provenance.json", info)
     print("Verified official architecture/checkpoint SHA-256:", info["sha256"], flush=True)

@@ -2,9 +2,9 @@
 
 ## Executed locally for this change
 
-- Full suite: **57 passed, 1 skipped in 24.25 s** on Python 3.11.15 / macOS ARM64,
+- Full suite: **58 passed, 1 skipped in 23.70 s** on Python 3.11.15 / macOS ARM64,
   torch 2.15.0. Only real CUDA FP16 stability is skipped.
-- New tests: **23 passed**. They exercise a synthetic original competition tree,
+- New tests: **24 passed**. They exercise a synthetic original competition tree,
   all 1000 reference WNIDs/flat CSV label coverage, reduced selected image counts,
   duplicate/missing/unknown/mixed labels, unchanged original source bytes,
   deterministic 42/43 selection, source filename preservation and split separation.
@@ -31,6 +31,11 @@
 - The original M/4 constructor/config ran on meta tensors without allocating release
   weights. Existing original U-ViT preprocessing and EM/DPM source integration tests
   passed against pinned ce551708dc9cde9818d2af7d84dfadfeb7bd9034.
+- Rejected new scientific configuration leaves prior config and weights provenance
+  unchanged. Acquisition metadata is published only after configuration acceptance.
+- Built a wheel and verified that the canonical class-index asset is included.
+- Installed the published package and all declared dependencies in an independent
+  newly created Python venv from a fresh GitHub clone; installation succeeded.
 - pip check: **No broken requirements found**. Notebook schema and every code cell
   compile; package/repository/research-SHA/module worker checks pass.
 - Source comparison: discriminator.py, uvit_adapter.py, generate_fake.py, fake_cache.py

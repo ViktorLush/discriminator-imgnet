@@ -49,6 +49,8 @@ def initialize(config, restore_archives=(), restore_updates=False, *, allow_down
         for k in DYNAMIC_KEYS:
             if k in old:
                 config[k] = old[k]
+    if "weights_acquisition" in config:
+        write_json(output / "weights_provenance.json", config["weights_acquisition"])
     write_json(path, config)
     environment = record_environment(output, project_root())
     write_json(output / "project_provenance.json", config["project"])
