@@ -125,7 +125,7 @@ def test_diagnostic_membership_fixed_stratified_and_run_isolation(toy, tmp_path,
     assert state["validation_metrics"]["bce"] == min(r["validation"]["bce"] for r in history)
 
 
-def test_sequential_snapshots_extend_cache_and_advance_checkpoints(toy, tmp_path):
+def test_sequential_snapshots_extend_cache_and_advance_checkpoints(toy, tmp_path, monkeypatch):
     root = toy["cache"].parent
     exports = tmp_path.parent / (tmp_path.name + "_snapshots")
     restored = tmp_path.parent / (tmp_path.name + "_restore")
@@ -149,7 +149,19 @@ def test_sequential_snapshots_extend_cache_and_advance_checkpoints(toy, tmp_path
     second = export_snapshot(root, exports, "state", ["fake_cache", "run"])
     with pytest.raises(ValueError, match="explicit update"):
         restore_snapshot(second, restored)
+    from discriminator_imgnet import artifacts
+    original_write = artifacts.atomic_write
+    def interrupted_write(path, writer):
+        if Path(path).name == "discriminator_best.pt":
+            raise RuntimeError("simulated restore interruption")
+        return original_write(path, writer)
+    with monkeypatch.context() as patch:
+        patch.setattr(artifacts, "atomic_write", interrupted_write)
+        with pytest.raises(RuntimeError, match="restore interruption"):
+            restore_snapshot(second, restored, update=True)
+    assert (restored / ".snapshot_state/state.pending.json").exists()
     assert restore_snapshot(second, restored, update=True)["advanced"]
+    assert not (restored / ".snapshot_state/state.pending.json").exists()
     assert validate_cache(restored / "fake_cache", full)["complete"] == 16
     CheckpointStore(restored / "run/checkpoints").recover()
     for name in ("last", "best"):
