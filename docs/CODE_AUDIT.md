@@ -46,3 +46,28 @@ External reference choices and upstream MIT attribution are in REFERENCE_NOTES.m
 and UVIT_LICENSE.txt. U-ViT is a separately cloned pinned repository, not a submodule
 or nested tracked repository. No weights, datasets, generated caches or old MNIST
 notebooks are published. No GRPO was added.
+
+## Kaggle/full-data follow-up — 2026-12-08
+
+- Original flat validation is now read through LOC_val_solution.csv. Box annotations
+  only identify WNIDs and never change preprocessing. Unknown/mixed labels, ID
+  duplicates/coverage errors and noncanonical 1000-class mappings are rejected.
+- Input discovery prunes train/val/test trees; only selected images are decoded into
+  working storage. Manual source/CSV/weights paths remain available.
+- A small readable standard class index is packaged and copied/hash-bound into new
+  manifest bundles. Existing committed manifests are not rewritten.
+- Real ZIP now includes manifests and both uint8 splits. Cache-only API verifies
+  content/counts/seeds/mapping without any original JPEG, network, GPU or U-ViT.
+  A pinned bundle identity detects a different fixed subset. Interrupted source
+  cache builds use the same committed rows; caches without committed manifests fail.
+- Official weights are resolved from Input/local file or atomically downloaded via
+  gdown. Strict keys/shapes/load and finite tensors detect incompatible/corrupt files;
+  observed SHA is persisted. No trusted reference hash is fabricated. Meta model
+  initialization avoids allocating a second random M/4 checkpoint on CPU.
+- Runtime mount paths and source/cache access mode are stored separately from
+  scientific configuration. Content hashes, settings, code SHA and environment still
+  pin resume. A synthetic source→cache-only interrupted-training resume is covered.
+- Archive restore additionally verifies an available whole-ZIP checksum, retaining
+  existing per-payload checks, lineage, transaction index and retry journal.
+- Training rejects val rows or intersecting source hashes/paths. No training
+  hyperparameters, model architectures or sampler/generation code were changed.

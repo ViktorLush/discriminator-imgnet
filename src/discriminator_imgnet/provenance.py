@@ -39,11 +39,12 @@ def project_provenance(root=None, require_clean=True):
 
 
 def experiment_provenance(config, header, environment):
+    from .inputs import experiment_configuration
     manifests = Path(config["manifests_dir"])
     return {"project": config["project"], "uvit": header["uvit"],
             "dataset_manifest_sha256": {name: sha256(manifests / name) for name in
                 ("real_train_manifest.jsonl", "real_val_manifest.jsonl", "class_mapping.json", "dataset_metadata.json")},
-            "fake_dataset_metadata": header, "resolved_configuration": config,
+            "fake_dataset_metadata": header, "resolved_configuration": experiment_configuration(config),
             "dependencies": {d.metadata["Name"]: d.version for d in distributions()},
             "environment": environment,
             "seeds": {"canonical_real": config["canonical_real_seed"], "experiment": config["seed"],

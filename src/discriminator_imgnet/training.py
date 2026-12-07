@@ -181,6 +181,11 @@ def train_discriminator(real_train, fake_train, real_val, fake_val, output, hype
     always be repaired after interruption. Metrics on unvalidated weights are
     explicitly None; latest_validation carries its own optimizer-step reference.
     """
+    if (any(r["split"] != "train" for r in real_train.rows)
+            or any(r["split"] != "val" for r in real_val.rows)
+            or {r["path"] for r in real_train.rows} & {r["path"] for r in real_val.rows}
+            or {r["sha256"] for r in real_train.rows} & {r["sha256"] for r in real_val.rows}):
+        raise ValueError("Real training/validation leakage or incorrect split; validation images cannot train the discriminator")
     output = Path(output)
     if resume is None and (any((output / "checkpoints").rglob("*.pt"))
                            or (output / "checkpoints/checkpoint_index.json").exists()

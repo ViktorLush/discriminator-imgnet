@@ -29,6 +29,10 @@ def training_defaults(mode="FULL", seed=42):
 class ExperimentConfig:
     mode: str = "SMOKE"
     imagenet_root: str | None = None
+    val_solution_csv: str | None = None
+    input_root: str = "/kaggle/input"
+    real_data_mode: str = "auto"  # auto / source / cache_only
+    real_bundle_root: str | None = None
     uvit_checkpoint: str | None = None
     uvit_repo: str | None = None
     output_root: str = "/kaggle/working/imagenet64_discriminator"
@@ -53,6 +57,8 @@ class ExperimentConfig:
     def resolve(self):
         if self.mode not in MODE_PROFILES:
             raise ValueError("MODE must be SMOKE, PILOT or FULL")
+        if self.real_data_mode not in ("auto", "source", "cache_only"):
+            raise ValueError("REAL_DATA_MODE must be auto, source or cache_only")
         if self.sampling_steps not in (50, 100):
             raise ValueError("Research sampler must use reviewed EM50 or EM100")
         if self.generation_batch_size < 1:
@@ -69,7 +75,7 @@ class ExperimentConfig:
             raise ValueError("PILOT max_steps must be 250..500")
         if training["seed"] != self.seed:
             raise ValueError("Use SEED to configure both generation and training")
-        for name in ("imagenet_root", "uvit_checkpoint", "uvit_repo", "output_root", "export_dir", "class_index_json"):
+        for name in ("imagenet_root", "uvit_checkpoint", "uvit_repo", "output_root", "export_dir", "class_index_json", "input_root", "val_solution_csv", "real_bundle_root"):
             if cfg[name] is not None:
                 cfg[name] = str(Path(cfg[name]).expanduser().resolve())
         layout = experiment_layout(cfg["output_root"], self.mode)

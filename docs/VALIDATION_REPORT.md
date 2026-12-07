@@ -1,3 +1,68 @@
+# Kaggle FULL / portable real bundle validation — 2026-12-08
+
+## Executed locally for this change
+
+- Full suite: **57 passed, 1 skipped in 24.25 s** on Python 3.11.15 / macOS ARM64,
+  torch 2.15.0. Only real CUDA FP16 stability is skipped.
+- New tests: **23 passed**. They exercise a synthetic original competition tree,
+  all 1000 reference WNIDs/flat CSV label coverage, reduced selected image counts,
+  duplicate/missing/unknown/mixed labels, unchanged original source bytes,
+  deterministic 42/43 selection, source filename preservation and split separation.
+- Real bundle ZIP restore was followed by deletion of all original test images.
+  Every restored normalized tensor matched its pre-export value bit-for-bit.
+  Canonical loader rejected reduced counts; wrong expected identity, corrupt shard,
+  missing sidecar, wrong cache count and modified manifest were rejected.
+- Corrupt outer ZIP checksum, invalid ZIP and changed inner payload failed before
+  restore wrote dataset files. Prior transactional checkpoint/snapshot tests remain.
+- A synthetic CPU orchestration test interrupted training, deleted source images,
+  switched to cache_only and resumed to the next optimizer step with matching
+  provenance, model/optimizer checkpoint and exact-step validation metrics.
+  GPU availability/environment and generator acquisition were mocked in that test;
+  it is not a GPU or real-weight test.
+- Interrupted real-cache construction reused committed manifests and existing array
+  bytes. Cache without committed manifests was rejected instead of resampling.
+- Automatic archive/input discovery, ambiguity errors and explicit overrides were
+  tested. Small fake FULL archive fixtures are deliberately rejected by canonical
+  1000-class/100+10 checks; successful real 110k ingestion is not claimed.
+- gdown 5.2.2 is installed and declared. Download/reuse/failure tests use tiny synthetic
+  state_dicts and mocked transport. They verify atomic .part publication, Input
+  priority, no repeated download of valid files, strict shape checks, finite weights,
+  optional SHA mismatch, Drive error messaging and no overwrite of invalid finals.
+- The original M/4 constructor/config ran on meta tensors without allocating release
+  weights. Existing original U-ViT preprocessing and EM/DPM source integration tests
+  passed against pinned ce551708dc9cde9818d2af7d84dfadfeb7bd9034.
+- pip check: **No broken requirements found**. Notebook schema and every code cell
+  compile; package/repository/research-SHA/module worker checks pass.
+- Source comparison: discriminator.py, uvit_adapter.py, generate_fake.py, fake_cache.py
+  and common.py are byte-identical to the prior published revision. ASTs of the
+  preprocessing functions, MODE_PROFILES and training_defaults are unchanged.
+  git diff in the official U-ViT checkout has no tracked changes.
+
+## Limits
+
+No Kaggle competition mount, released M/4 weights or two-T4 runtime is available
+locally. Therefore a real 110,000-image cache, live Google Drive weight download,
+released-checkpoint image quality, FP32/FP16 T4 stability/throughput and FULL training
+remain to be verified on Kaggle. No ImageNet-trained discriminator, GPU timings,
+real validation scores or trusted release SHA are fabricated. The actual observed
+weights SHA is recorded on acquisition; trusted expected SHA remains optional.
+
+## Files changed for this follow-up
+
+- Data/provenance: imagenet_input.py (new), inputs.py (new), data.py, real_cache.py,
+  provenance.py, bundled assets/imagenet_class_index.json (new).
+- Acquisition/orchestration: weights.py (new), pipeline.py, config.py.
+- Integrity/leakage: artifacts.py, training.py (split guard only).
+- Packaging: requirements.txt, pyproject.toml, .gitignore.
+- Tests: tests/test_kaggle_inputs.py (new).
+- User documentation: README.md, configs/README.md, docs/CODE_AUDIT.md,
+  docs/REFERENCE_NOTES.md, docs/REFACTORING_PLAN.md, this report and the notebook.
+
+The history below documents the earlier package publication, not additional GPU
+validation for this follow-up.
+
+---
+
 # Validation report — 2026-12-07
 
 ## Executed locally before publication

@@ -1,27 +1,15 @@
 # ImageNet64 discriminator pretraining
 
-Frozen pretrained **U-ViT-M/4** generates our fake images; an unconditional CNN is
-trained from scratch to separate them from ImageNet64. Real label **1**, fake **0**;
-one raw logit per image, `BCEWithLogitsLoss`. No GRPO, discriminator guidance,
-time-dependent discriminator, pretrained feature extractor or U-ViT fine-tuning.
+Frozen pretrained **ImageNet64 U-ViT-M/4** generates fake images; an unconditional
+CNN is trained from scratch. **Real=1, fake=0**, one raw logit, BCEWithLogitsLoss.
+U-ViT remains frozen. Architecture, sampler, image counts and discriminator training
+hyperparameters are unchanged. GRPO is not implemented; the fixed real data loader
+is reusable by a future online discriminator.
 
-[Open Kaggle notebook](notebooks/discriminator_pretraining.ipynb) ·
-[Code audit](docs/CODE_AUDIT.md) · [Validation](docs/VALIDATION_REPORT.md) ·
-[References](docs/REFERENCE_NOTES.md)
+[Notebook](notebooks/discriminator_pretraining.ipynb) · [Validation](docs/VALIDATION_REPORT.md)
+· [Audit](docs/CODE_AUDIT.md) · [References](docs/REFERENCE_NOTES.md)
 
-## Layout and installation
-
-```text
-src/discriminator_imgnet/    # data, caches, official U-ViT adapter, workers, CNN, training
-configs/                    # explains the one configuration mechanism
-notebooks/discriminator_pretraining.ipynb
-tests/                     # synthetic CPU and optional official/CUDA checks
-docs/                      # audit, validation, references, upstream MIT license
-pyproject.toml
-requirements.txt            # sole dependency list, also read by pyproject.toml
-```
-
-Python ≥3.10, tested on Python 3.11. Install into your chosen environment:
+## Install and layout
 
 ```bash
 git clone https://github.com/ViktorLush/discriminator-imgnet.git
@@ -30,192 +18,252 @@ python -m pip install -e .
 python -m pytest -q
 ```
 
-Runtime dependencies explicitly include **ml-collections**, einops and absl-py for
-original U-ViT imports. Kaggle supplies CUDA-enabled torch; installation does not
-force reinstall an already compatible build. Actual versions are logged. Package
-imports work from any current directory; no `sys.path` edits are used.
-
-```python
-from discriminator_imgnet.discriminator import Discriminator
-from discriminator_imgnet.data import prepare_canonical_manifests
-from discriminator_imgnet.training import train_discriminator
-```
-
-## Kaggle execution
-
-1. Upload `notebooks/discriminator_pretraining.ipynb` to Kaggle. Enable Internet;
-   select **2 × T4** for PILOT/FULL. The notebook clones this repository and installs
-   its package; all code is visible in `src/`, with no source payload in the notebook.
-2. Start with **SMOKE**, default inputs `None`. Run All executes synthetic CPU
-   manifests/cache/training/resume/checkpoint checks, without weights or ImageNet.
-3. For real data, add ImageNet and the official M/4 checkpoint as Kaggle Inputs.
-   Set `IMAGENET_ROOT`, `UVIT_CHECKPOINT`, `DATASET_VERSION`, and optionally
-   `CLASS_INDEX_JSON`, `UVIT_REPO`, `EXPECTED_UVIT_SHA256`. Paths must match the
-   actual Inputs. No dataset or weights are downloaded implicitly.
-4. Set MODE to PILOT and `GIT_REVISION` to a **published full 40-character SHA**.
-   Obtain it from GitHub or `git ls-remote <repository-url> refs/heads/main` and
-   keep it in your run settings. Research mode refuses a branch name or missing SHA.
-   SMOKE alone may resolve current main. Setup verifies origin, clean status,
-   fetched revision and imported module paths, and logs actual HEAD. Restart the
-   kernel before switching revisions or repeating repository setup.
-5. Run preparation, real visualization, pretrained checkpoint load, sampler
-   comparison and GPU benchmark. Preview covers 64 fixed diverse classes with the
-   same conditions and initial noises for DPM50/EM50. Inspect every comparison page;
-   set `PREVIEW_EM100=True` and compare EM100 if EM50 looks inadequate. Changing
-   selected steps to 100 requires another preview/benchmark and creates a new cache.
-6. Select a finite, visually acceptable precision/batch combination that passes the
-   **two-GPU** benchmark. Default FP32; FP16 autocasts **only model forward** while
-   weights, SDE states, coefficients and predictions remain FP32. Numerical checks
-   and RMSE/clipping statistics supplement visual review. Set
-   `SAMPLER_QUALITY_ACCEPTABLE=True` and a substantive `QUALITY_REVIEW_NOTE` in the
-   review cell. Then generate missing fake shards and train the CNN.
-7. Download snapshots / Save Version with outputs before the session ends. Connect
-   the latest snapshots as Inputs in the next session. Working storage is ephemeral.
-
-The notebook is orchestration: it imports configuration and stage functions from
-the installed package. It does not contain CNN or training-loop copies.
-
-## ImageNet and pretrained source
-
-Expected original, extracted ImageNet layout:
+Python ≥3.10. requirements.txt is the sole dependency list, also read by pyproject.
+It includes ml-collections, einops, absl-py and **gdown>=5.2,<6**. Kaggle's compatible
+CUDA torch is kept rather than forcibly reinstalled. Observed versions are logged.
 
 ```text
-IMAGENET_ROOT/train/n01440764/n01440764_....JPEG
-IMAGENET_ROOT/val/n01440764/ILSVRC2012_val_....JPEG
-... all 1000 canonical WNID directories in both splits
+src/discriminator_imgnet/
+  imagenet_input.py       # read-only ImageNet/CSV discovery and label validation
+  inputs.py               # source/cache/weight resolution
+  weights.py              # atomic gdown acquisition, checkpoint validation
+  data.py                 # immutable manifests and unchanged preprocessing
+  real_cache.py           # lossless uint8 cache + independent fixed-bundle API
+  assets/imagenet_class_index.json
+  ...                     # existing sampler adapter, workers, CNN, training, snapshots
+notebooks/discriminator_pretraining.ipynb
+configs/                  # configuration mechanism notes; no duplicate defaults
+tests/
+docs/
 ```
 
-Validation must be reorganized using official ground truth. Flat validation and
-incorrect class mappings are rejected. The standard zero-based class index must
-agree with sorted WNIDs (the original U-ViT conditioning convention). No renumbering
-of a selected subset. Record the actual dataset release/repack in DATASET_VERSION.
+All executable code is imported from this package. The notebook has no embedded
+source, model definition, training-loop copy or sys.path injection. Workers use
+`python -m discriminator_imgnet.generate_fake`. No datasets, weights, checkpoints,
+caches or nested upstream repositories are tracked.
 
-U-ViT source is cloned **separately**, pinned to
-`ce551708dc9cde9818d2af7d84dfadfeb7bd9034` from
-[baofff/U-ViT](https://github.com/baofff/U-ViT). Used source files are checked against
-committed bytes. Attach the official **ImageNet64 U-ViT-M/4** raw state_dict linked
-in [upstream README](https://github.com/baofff/U-ViT#pretrained-models); loading is
-strict, all parameters frozen. No random-weight fallback. The actual checkpoint
-SHA-256 is always saved. Upstream code is imported in an isolated package namespace
-without modifying `sys.path` or vendoring its repository. See
-[reference details](docs/REFERENCE_NOTES.md) and [upstream license](docs/UVIT_LICENSE.txt).
+## FULL on Kaggle: exact procedure
 
-Real preprocessing matches the original deterministic center crop: RGB, iterative
-BOX downsample, BICUBIC short-side resize, 64×64 center crop, uint8 CHW,
-float32 `/127.5-1`. No augmentation. Optional real cache stores the same uint8
-arrays with per-shard checksums and direct/cached exact comparison. Fake outputs
-are clamped and rounded onto the same uint8 representation.
+1. Download `notebooks/discriminator_pretraining.ipynb` and import it into Kaggle.
+2. Accept access to the official [ImageNet Object Localization Challenge](https://www.kaggle.com/competitions/imagenet-object-localization-challenge/data)
+   and attach it through **Add Input**. Select **GPU T4 x2** and enable **Internet**.
+3. In the first code cell set:
 
-## Configuration and immutable data
+   ```python
+   MODE = "FULL"
+   GIT_REVISION = "<published full 40-character commit SHA>"
+   ```
 
-All defaults live in `discriminator_imgnet.config`: ExperimentConfig and
-MODE_PROFILES. Notebook TRAINING is an overrides dictionary, validated and merged
-once. Resolved values are saved in `runs/<mode>/config.json`; unknown keys fail.
+   Get the actual SHA from GitHub or `git ls-remote <repository-url> refs/heads/main`
+   and keep it in your run settings. Research mode requires a concrete SHA.
+4. Leave `IMAGENET_ROOT=None`, `VAL_SOLUTION_CSV=None`, `UVIT_CHECKPOINT=None`,
+   `UVIT_REPO=None`, `CLASS_INDEX_JSON=None`, `DATASET_VERSION=""`,
+   `REAL_DATA_MODE="auto"`, `TRAINING={}`. Paths, labels and official weights are
+   resolved automatically. The dataset source/version and hashes are recorded.
+5. Run cells through preview and benchmark. Inspect all 64-class DPM50/EM50 pages,
+   finite/clipping/RMSE statistics and the two-GPU FP32/FP16 benchmark. Default
+   generation remains FP32, batch 8, EM50. It must pass the selected benchmark.
+6. In the **Quality review** cell set `SAMPLER_QUALITY_ACCEPTABLE=True` and write
+   an actual observation in `QUALITY_REVIEW_NOTE`. Execute that cell and subsequent
+   cells: fake generation, discriminator training, evaluation and export.
+7. Save/download the exported ZIP files and their `.zip.json` checksums. Working
+   storage is not durable across independent Kaggle sessions.
 
-| Mode | Classes | Real train / validation per class | Fake train / validation per class | Step budget |
+Default MODE remains SMOKE. With default paths it runs synthetic CPU integration
+checks only; no ImageNet training is claimed. Restart the kernel before re-running
+repository setup or switching revisions, to avoid stale imported modules. Do not
+Run All again merely to confirm quality: execute the review cell onward.
+
+## Original ImageNet support
+
+The competition's original layout is read directly:
+
+```text
+/kaggle/input/<competition>/
+  ILSVRC/Data/CLS-LOC/
+    train/n01440764/n01440764_....JPEG
+    ... all 1000 WNID directories
+    val/ILSVRC2012_val_00000001.JPEG    # flat, unchanged
+  LOC_val_solution.csv
+  LOC_synset_mapping.txt
+```
+
+`ImageId` and `PredictionString` in LOC_val_solution.csv determine validation WNIDs.
+The latter contains WNID + four box coordinates, possibly repeated for several
+boxes of the same class. Unknown classes, multiple different classes for one image,
+duplicate/missing IDs, invalid boxes and image/CSV disagreement are rejected.
+**Bounding boxes do not affect crop/preprocessing.** All 1000 train folders and
+validation classes are checked against the original U-ViT sorted-WNID convention.
+IDs are zero-based 0..999, not one-based competition/devkit numbers.
+
+The small [standard class index](https://storage.googleapis.com/download.tensorflow.org/data/imagenet_class_index.json)
+is bundled as a readable package asset for offline verification. Its selected class
+mapping and original bytes/checksum are included in each new manifest bundle.
+Existing grouped `val/WNID/*` sources remain supported. Manual overrides are
+`IMAGENET_ROOT` (competition root, ILSVRC root or CLS-LOC itself),
+`VAL_SOLUTION_CSV`, `CLASS_INDEX_JSON`, and `INPUT_ROOT`. Discovery prunes image
+trees rather than walking every JPEG. Multiple possible roots fail with an explicit
+choice request. **No complete ImageNet copy, extraction or reorganization is made.**
+
+## Fixed real subset and portable cache
+
+The canonical subset is unchanged: **100 train/class =100,000**, **10 val/class
+=10,000**, all 1000 classes, train seed **42**, val seed **43**. Sorted paths and
+Python Random.sample select without replacement. Committed manifests are reused,
+never resampled when changing PILOT/FULL. Duplicate paths/content across splits are
+rejected. Manifests preserve original filenames, relative paths, class IDs, WNIDs,
+source JPEG SHA-256, dataset provenance, label CSV checksum and preprocessing.
+
+Preprocessing is unchanged: **RGB → iterative BOX downsample → BICUBIC short-side
+resize → center crop 64×64**. No augmentation. Lossless NPY shards store **uint8 CHW**;
+model loading converts to float32 **[-1,1]**. JPEGs are not re-encoded. Cached/direct
+outputs are compared exactly; every loaded shard has shape/dtype and checksum checks.
+If cache construction is interrupted, source mode resumes from the committed rows
+and verifies existing shards. Missing committed manifests cannot be replaced by a
+new selection merely because a cache is present.
+
+`canonical_real_uint8_latest.zip` now contains **both** manifests and train/val
+uint8 arrays. It is an independent real dataset, sufficient without original JPEGs:
+
+```text
+canonical_real/
+  manifests/real_train_manifest.jsonl
+  manifests/real_val_manifest.jsonl
+  manifests/class_mapping.json
+  manifests/canonical_class_index.json
+  manifests/dataset_metadata.json
+  uint8_cache/train/metadata.json, shard_*.npy, shard_*.npy.json
+  uint8_cache/val/metadata.json, shard_*.npy, shard_*.npy.json
+```
+
+### Cache-only Kaggle / future online discriminator
+
+Attach that saved ZIP as Input. `REAL_DATA_MODE="auto"` finds a unique real bundle
+or matching real snapshots under INPUT_ROOT. Set **`REAL_DATA_MODE="cache_only"`**
+to explicitly prohibit using source JPEGs or selecting a new subset. A manually
+extracted bundle can be supplied via `REAL_BUNDLE_ROOT`; only the selected bundle
+is imported into working storage. Ambiguous archives/roots cause an error. For
+legacy caches, attach both manifest and real-cache snapshots; new ones need one ZIP.
+
+The reusable loader itself needs **no full ImageNet, network, GPU or U-ViT weights**:
+
+```python
+from discriminator_imgnet.artifacts import restore_snapshot
+from discriminator_imgnet.real_cache import load_real_bundle, load_fixed_real_train
+
+restore_snapshot("canonical_real_uint8_latest.zip", "/path/to/restored_outputs")
+bundle = load_real_bundle("/path/to/restored_outputs/canonical_real")
+real_train = bundle.train           # exactly 100,000 images for future online D
+real_validation = bundle.validation # exactly 10,000, evaluation only
+print(bundle.identity)              # record/pin this in the next experiment
+
+# Require the identical subset in a future job:
+real_train = load_fixed_real_train(
+    "/path/to/restored_outputs/canonical_real",
+    expected_identity=bundle.identity,
+)
+```
+
+The default canonical loader verifies all 1000 original WNIDs, exact per-class counts,
+42/43 seeds, manifests/class-index hashes, split separation, preprocessing and every
+cache shard/sidecar. It rejects a reduced SMOKE bundle. `canonical=False` is reserved
+for explicit test/SMOKE datasets. Validation is separate; discriminator training also
+rejects validation rows or overlapping real splits before optimizer work.
+No GRPO or online-discriminator training loop is added.
+
+## Official pretrained U-ViT
+
+Upstream is cloned separately at `ce551708dc9cde9818d2af7d84dfadfeb7bd9034`;
+used source bytes are verified against that commit. **Upstream files are unchanged.**
+Official [ImageNet64 U-ViT-M/4 weights](https://drive.google.com/file/d/1igVgRY7-A0ZV3XqdNcMGOnIGOxKr9azv/view)
+are downloaded via gdown only when no explicit Input, existing local download or
+unique checkpoint Input exists. Explicit `UVIT_CHECKPOINT` always takes priority.
+Multiple potential weight files require a manual path; unrelated files are not
+silently chosen. Correct existing weights are validated and reused without download.
+
+Download uses a .part file; only successful strict state_dict loading, finite-tensor
+checks and optional trusted SHA verification allow atomic publication. Incompatible
+or changed existing files fail instead of being overwritten. SHA-256, byte count,
+source URL, upstream commit and acquisition method are recorded. An observed hash
+alone does not authenticate official authorship: set EXPECTED_UVIT_SHA256 if you have
+a trusted external checksum. No reference SHA is invented. If Drive fails/quota is
+exhausted, download the official file separately, add it as a Kaggle Input and set
+UVIT_CHECKPOINT. The error gives these steps. No random-weight fallback exists.
+
+## Unchanged experiment / diagnostics
+
+Defaults live only in `discriminator_imgnet.config`; notebook TRAINING contains
+optional overrides. Resolved configuration is persisted. Scientific configuration
+and content hashes pin the experiment; physical input/cache paths and source versus
+cache-only access are recorded separately so the same data can be relocated on resume.
+Different project revision, seeds, scientific settings or dataset/weight hashes still
+reject resume. Use the same Git SHA and dependency environment to continue a run.
+
+| Mode | Classes | Real train/val per class | Fake train/val per class | Budget |
 |---|---:|---:|---:|---:|
-| SMOKE with real inputs | 4 original IDs | 2 / 1 | 1 / 1 | 2 |
-| PILOT | 1000 | 100 / 10 | 4 / 2 | 500 default; configurable 250–500 |
-| FULL | 1000 | 100 / 10 | 16 / 4 | 2 epochs default |
+| SMOKE with real inputs | 4 original IDs | 2/1 | 1/1 | 2 steps |
+| PILOT | 1000 | 100/10 | 4/2 | 500 steps, configurable 250–500 |
+| FULL | 1000 | 100/10 | 16/4 | 2 epochs |
 
-PILOT/FULL share `canonical_real/manifests` and `canonical_real/uint8_cache`.
-Canonical real selection always uses train seed 42, validation seed 43, independently
-of the experiment SEED used for fake generation/training. Manifests contain relative
-paths, original IDs, WNIDs and SHA-256; metadata contains seeds and selection algorithm.
-Reuse verifies source and manifest hashes. No new real subset is selected by mode.
+Unchanged CNN: four Conv3×3/stride2 + GroupNorm8 + SiLU blocks, channels
+32→64→128→256, global pooling, Linear256→1; **389633 parameters**. AdamW lr=2e-4,
+weight decay=1e-4, real batch=64, gradient clip=5, patience=3. Class-matched real/fake
+pairs, equal-prior BCE, one raw logit. Validation every 250 steps/epoch or budget end;
+best chosen by full validation `0.5*mean(real BCE)+0.5*mean(fake BCE)`.
+Fixed train diagnostics: FULL 10k real / 4k fake, persisted membership. Training mode
+is restored after validation; metrics include BCE, AUC, accuracy, logits, gap and
+fake reuse. AUTO_RESUME=False with old training outputs raises an error.
 
-Fake cache identity includes official weights/source, sampler, steps, precision,
-relevant generation files, class IDs, seed namespace, shard size and representation.
-It excludes requested counts, MODE, documentation and unrelated training code.
-Samples have stable IDs/seeds; PILOT 4+2 is a subset of FULL 16+4. Each shard covers
-one sample index in a fixed class group, so expansion adds files and never rewrites
-old images. The registry grows; requesting PILOT after FULL is a view. Changing
-relevant generation code starts a new namespace; pre-package caches require explicit
-migration rather than silent reuse with new provenance.
+Generation math is unchanged: original EM50 (or explicitly reviewed EM100), with
+per-sample CPU RNG; DPM50 is the quality reference. Initial noises/conditions match
+across preview variants. States/coefficients/predictions remain FP32; optional FP16
+only autocasts network forward. Both GPUs run independent workers. Stable IDs/seeds
+and immutable shards make PILOT fake samples a subset of FULL, with no regeneration.
+Generation identity excludes documentation, training and the new data-input modules.
 
-## Training, diagnostics and checkpoints
+## Checkpoints and persistence
 
-CNN is unchanged: four stride-2 Conv3×3/GroupNorm8/SiLU blocks with channels
-32→64→128→256, global pooling, Linear256→1, **389633 parameters**. AdamW; equal numbers
-of class-matched real/fake images in every batch. Class IDs are never CNN inputs.
-Full epochs cover every real image; fake pools cycle deterministically per class.
+Automatic exports contain:
 
-Default validation interval is 250 optimizer steps, also at epoch/budget end.
-**Full held-out validation** selects best by equal-prior BCE:
-`0.5*mean(real BCE) + 0.5*mean(fake BCE)`, regardless of different sample counts.
-Interim train diagnostics use a persisted fixed class-stratified subset:
-FULL 10 real + 4 fake/class (10k/4k), PILOT 4+2/class, smaller in SMOKE. Concrete
-membership and selection seeds are in `metrics/train_diagnostic_manifest.json`.
-Training data is unchanged. History/plots label diagnostic train and full validation
-explicitly. BCE, AUC, balanced/source accuracy, logit statistics, generalization gap,
-gradient norms and actual fake reuse counts are saved. Model train mode is restored
-after each validation. Before/after logits and per-class validation are retained.
+- `canonical_real_latest.zip`: manifests immediately after creation.
+- `canonical_real_uint8_latest.zip`: both real splits + manifests/mapping/metadata.
+- `fake_<identity>_latest.zip`: both fake splits, IDs/seeds/provenance, periodic and
+  worker exit/error exports.
+- `<mode>_run_latest.zip`: best/last checkpoints, optimizer/RNG/cursor/step state,
+  transactional index and checkpoint files, metrics/logits/figures, resolved config,
+  runtime inputs, seeds, project/upstream/weights/dataset hashes and dependency/GPU info.
 
-`checkpoints/discriminator_last.pt` and `discriminator_best.pt` contain model state,
-optimizer, epoch/cursor/step, RNG states, hyperparameters, architecture, preprocessing,
-provenance and step-associated validation metrics. A checkpoint at an unvalidated
-step has current metrics=None; latest_validation carries its own step. One atomic
-`checkpoint_index.json` commits last/best immutable transactions together; aliases
-are recoverable after either alias write fails. Best selection always uses weights
-whose own full validation metrics were saved.
+Archives and companion SHA files are local outputs in `/kaggle/working/imagenet64_exports`.
+Download them or Save Version with outputs. They are not automatic cloud backup.
+Restore one latest snapshot per resource into a fresh OUTPUT_ROOT. RESTORE_ARCHIVES
+can explicitly restore fake and run snapshots, with AUTO_RESUME=True for continuation.
+New real archives are auto-detected; ambiguous matches require explicit paths.
 
-AUTO_RESUME=True recovers index and resumes last with strict configuration/provenance
-checks. Keep the **same Git SHA**, manifests, fake view and environment. The full run
-snapshot includes index/transactions, metrics and config; a lone alias is insufficient
-for complete experiment recovery. AUTO_RESUME=False in an existing training run
-raises an error. Choose a new OUTPUT_ROOT for a new run instead of mixing results.
-Low-level `load_checkpoint` also supports copying a complete checkpoint directory to
-a new location; state_dict files have no old Python-module pickle dependencies.
-Only load trusted checkpoints because optimizer/RNG loading uses PyTorch pickle.
+Explicit RESTORE_UPDATES=True advances a previously restored tree only along verified
+snapshot lineage with matching previous local hashes. Immutable images/manifests
+cannot change; fake registry may grow compatibly. Whole-ZIP checksum (when companion
+is present), ZIP CRC and per-payload hashes are checked before data writes. A restore
+journal supports retry of the same archive after interruption; do not train/restore
+concurrently. CheckpointStore atomically commits index last/best references and repairs
+aliases. Keep complete run snapshots, not only a lone .pt. Load trusted checkpoints.
 
-## Persistence and snapshot restore
+Source copies in snapshots are for audit. Code is imported exclusively from the
+verified Git checkout, never from archive-extracted modules. See [upstream MIT
+license](docs/UVIT_LICENSE.txt) and [technical reference choices](docs/REFERENCE_NOTES.md).
 
-Manifests are exported immediately. Real cache exports are separate. Fake shards are
-exported periodically and on worker exit/error. Each committed checkpoint exports the
-run, and final export adds plots. These ZIP files are **local export artifacts**;
-download them or use Kaggle Save Version outputs. They are not automatic cloud backup.
-
-For each resource use its **latest** named snapshot and companion checksum:
-
-- `canonical_real_latest.zip` (or smoke equivalent): canonical manifests/class index.
-- `canonical_real_uint8_latest.zip`: optional real cache.
-- `fake_<identity>_latest.zip`: expanding fake cache registry/shards.
-- `<mode>_run_latest.zip`: run config, provenance, checkpoints, metrics, figures and manifests.
-
-Restore one latest archive per resource into a fresh OUTPUT_ROOT through notebook
-RESTORE_ARCHIVES. Do not mix obsolete run snapshots with newer copies of the same run.
-Latest archives can be restored directly without their predecessors. To advance an
-already restored tree explicitly set RESTORE_UPDATES=True (`restore_snapshot(...,
-update=True)`). Snapshot lineage/ancestor IDs and previous hashes must match;
-modified local files and unrelated lineages cause errors. Fake metadata may only
-grow with the same cache identity, and immutable shards/manifests cannot change.
-Checkpoint/metric updates are allowed within that verified lineage; stale checkpoint
-transactions are removed after the new index is published. Do not run restore and
-workers concurrently. Restore preflights every payload; if interrupted, retry the
-same archive using its journal before running other work. Filesystem-wide atomicity
-across an archive is not assumed. After restore, CheckpointStore repairs aliases.
-
-Source snapshots are readable copies for audit; **the notebook imports only the Git
-checkout**, never modules extracted from archives. The run provenance records project
-URL, Git SHA, clean status, dependency/GPU info, all resolved settings and seeds,
-manifest hashes and upstream weights/source hashes. Workers recheck live revision.
-A changed project revision cannot silently resume an older experiment.
-
-## Local validation
+## Validation and limitations
 
 ```bash
-# Synthetic end-to-end CLI, no ImageNet / released weights / GPU needed:
-python -m discriminator_imgnet.smoke --output /tmp/imgnet-smoke-new
-# Optional original-sampler/preprocessing integration tests:
+python -m discriminator_imgnet.smoke --output /tmp/imagenet-smoke-new
+# Optional pinned upstream integration (otherwise those tests explicitly skip):
 git clone https://github.com/baofff/U-ViT.git /tmp/uvit-source
 git -C /tmp/uvit-source checkout ce551708dc9cde9818d2af7d84dfadfeb7bd9034
 UVIT_REPO=/tmp/uvit-source python -m pytest -q
-# Worker entry is independent of cwd:
-python -m discriminator_imgnet.generate_fake --help
 ```
 
-Without UVIT_REPO the official source tests are explicitly skipped. Missing
-ml_collections is a dependency error, not a skip. CUDA stability requires real GPU.
-[Validation report](docs/VALIDATION_REPORT.md) distinguishes executed CPU checks from
-unexecuted T4 benchmark, ImageNet training and released-checkpoint quality evaluation.
-No discriminator trained weights or real throughput numbers are included in GitHub.
+[Validation report](docs/VALIDATION_REPORT.md) records actual CPU/fresh-clone checks.
+Local tests use synthetic images/checkpoints. No local ImageNet mount, released M/4
+weights or two-T4 runtime was available. Google Drive availability, full 110k preparation
+on the competition mount, released-weight sample quality, T4 FP32/FP16 throughput/OOM
+and actual FULL training/validation must be verified on Kaggle. No ImageNet-trained
+CNN checkpoint or fabricated benchmark/quality metric is committed.

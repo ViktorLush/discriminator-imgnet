@@ -12,7 +12,7 @@ from .common import atomic_write, sha256, write_json
 def source_files(root):
     root = Path(root)
     files = ["pyproject.toml", "requirements.txt", "README.md", ".gitignore"]
-    for directory, pattern in (("src", "*.py"), ("tests", "*.py"), ("docs", "*"),
+    for directory, pattern in (("src", "*.py"), ("src/discriminator_imgnet/assets", "*.json"), ("tests", "*.py"), ("docs", "*"),
                                ("configs", "*"), ("notebooks", "*.ipynb")):
         files.extend(p.relative_to(root).as_posix() for p in (root / directory).rglob(pattern)
                      if p.is_file() and "__pycache__" not in p.parts)
@@ -91,6 +91,20 @@ def _check_update(name, old_content, new_content):
 
 
 def restore_snapshot(archive, root, *, update=False):
+    """Check optional whole-archive checksum, then all payloads before restore."""
+    import json
+    from .common import read_json
+    archive = Path(archive)
+    companion = Path(str(archive) + ".json")
+    if companion.exists() and read_json(companion).get("sha256") != sha256(archive):
+        raise ValueError(f"Snapshot archive checksum mismatch: {archive}; restore an intact saved copy")
+    try:
+        return _restore_snapshot(archive, root, update=update)
+    except (zipfile.BadZipFile, EOFError, json.JSONDecodeError, KeyError) as error:
+        raise ValueError(f"Corrupt/incomplete snapshot archive: {archive}") from error
+
+
+def _restore_snapshot(archive, root, *, update=False):
     """Preflight everything. Explicit update only advances verified lineage.
 
     A small journal makes interrupted updates retryable. Publish checkpoint index

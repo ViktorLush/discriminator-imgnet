@@ -15,3 +15,13 @@
 The resulting notebook is notebooks/discriminator_pretraining.ipynb. It contains no
 model/training source copies. Readable modules are the sole implementation. No
 framework migration, architecture change, GRPO, or sampler rewrite was included.
+
+
+## Kaggle/full-data follow-up
+
+Implemented read-only original ImageNet + flat CSV labels, bounded input discovery,
+automatic validated official checkpoint acquisition, independent real-bundle loading,
+content-bound source/cache relocation on resume, complete selected-image exports,
+leakage guards, notebook defaults and regression coverage. Architecture, sampler,
+counts and training defaults are preserved. Publish a clean tested commit; verify
+it from a fresh clone. Real hardware/data limitations remain explicit in validation.

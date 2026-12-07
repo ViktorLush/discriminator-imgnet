@@ -3,18 +3,16 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import urllib.request
 
 import torch
 
 from .artifacts import export_snapshot, record_environment, restore_snapshot
 from .checkpoint_store import CheckpointStore
-from .common import (UVIT_COMMIT, experiment_layout, fingerprint, read_json,
-                     repo_provenance, write_json)
+from .common import experiment_layout, fingerprint, read_json, write_json
 from .data import RealDataset, prepare_canonical_manifests, prepare_manifests
 from .fake_cache import (FakeDataset, cache_header, cache_identity, sample_plan,
                          validate_cache)
-from .provenance import UVIT_URL, experiment_provenance, project_provenance, project_root
+from .provenance import experiment_provenance, project_provenance, project_root
 
 
 def snapshot(config, label, paths, with_code=False):
@@ -26,80 +24,84 @@ def snapshot(config, label, paths, with_code=False):
     return archive
 
 
-def initialize(config, restore_archives=(), restore_updates=False):
+def initialize(config, restore_archives=(), restore_updates=False, *, allow_downloads=True):
+    from .inputs import DYNAMIC_KEYS, RUNTIME_KEYS, experiment_configuration, resolve_generator, resolve_real_data
     os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
     config["project"] = project_provenance()
     root, output = Path(config["project_root"]), Path(config["output"])
     for archive in restore_archives:
         print(restore_snapshot(archive, root, update=restore_updates))
-    if config["mode"] != "SMOKE" and not (config["imagenet_root"] and config["uvit_checkpoint"]):
-        raise ValueError("Set IMAGENET_ROOT and UVIT_CHECKPOINT for PILOT/FULL")
-    # Effective, separately cloned upstream and class-index locations.
-    if config["imagenet_root"] and config["uvit_checkpoint"]:
-        config["uvit_repo"] = config["uvit_repo"] or str(root.parent / "U-ViT")
-        config["class_index_json"] = config["class_index_json"] or str(Path(config["manifests_dir"]) / "imagenet_class_index.json")
+    config["synthetic_only"] = (config["mode"] == "SMOKE" and not config["imagenet_root"]
+        and not config["real_bundle_root"] and config["real_data_mode"] == "auto")
+    if not config["synthetic_only"]:
+        if torch.cuda.device_count() < len(config["generation_gpus"]):
+            raise RuntimeError("Select Kaggle Accelerator GPU T4 x2 for PILOT/FULL (one GPU for real-input SMOKE). "
+                               "For CPU cache-only access use load_real_bundle(), which needs no GPU/checkpoint.")
+        resolve_real_data(config)
+        resolve_generator(config, allow_downloads=allow_downloads)
     path = output / "config.json"
     if path.exists():
         old = read_json(path)
-        comparable = {k: v for k, v in old.items() if k not in ("cache_header", "fake_cache")}
-        new = {k: v for k, v in config.items() if k not in ("cache_header", "fake_cache")}
+        comparable = {k: v for k, v in experiment_configuration(old).items() if k not in DYNAMIC_KEYS}
+        new = {k: v for k, v in experiment_configuration(config).items() if k not in DYNAMIC_KEYS}
         if comparable != new:
-            raise ValueError("Existing run configuration/revision differs; select a new OUTPUT_ROOT")
-        for k in ("cache_header", "fake_cache"):
+            raise ValueError("Existing scientific configuration/revision differs; select a new run OUTPUT_ROOT and explicitly restore the same real bundle")
+        for k in DYNAMIC_KEYS:
             if k in old:
                 config[k] = old[k]
     write_json(path, config)
     environment = record_environment(output, project_root())
     write_json(output / "project_provenance.json", config["project"])
+    write_json(output / "runtime_inputs.json", {k: config[k] for k in config if k in RUNTIME_KEYS})
     print("Project:", config["project"], "CUDA devices:", torch.cuda.device_count())
     return environment
 
 
 def prepare_inputs(config, allow_downloads=True):
-    if not config["imagenet_root"] or not config["uvit_checkpoint"]:
+    from .real_cache import CachedRealDataset, load_real_bundle, prepare_real_cache, verify_real_cache
+    if config.get("synthetic_only", False):
         return None
-    if not config["dataset_version"]:
-        raise ValueError("Record actual DATASET_VERSION")
-    if not Path(config["imagenet_root"]).is_dir() or not Path(config["uvit_checkpoint"]).is_file():
-        raise FileNotFoundError("ImageNet/checkpoint input does not exist")
-    repo = Path(config["uvit_repo"])
-    if not repo.exists():
-        if not allow_downloads:
-            raise ValueError("Attach pinned U-ViT source or enable downloads")
-        subprocess.run(["git", "clone", UVIT_URL, str(repo)], check=True)
-        subprocess.run(["git", "-C", str(repo), "checkout", "--detach", UVIT_COMMIT], check=True)
-    print("Upstream:", repo_provenance(repo))
-    index = Path(config["class_index_json"])
-    if not index.exists():
-        if not allow_downloads:
-            raise ValueError("Attach official class index or enable downloads")
-        index.parent.mkdir(parents=True, exist_ok=True)
-        urllib.request.urlretrieve("https://storage.googleapis.com/download.tensorflow.org/data/imagenet_class_index.json", index)
     layout = experiment_layout(config["project_root"], config["mode"])
-    args = (config["imagenet_root"], layout["manifests"], index, config["dataset_version"])
-    if config["mode"] == "SMOKE":
-        rt, rv, mapping, meta = prepare_manifests(*args, train_per_class=config["real_counts"][0],
-                val_per_class=config["real_counts"][1], seed=config["canonical_real_seed"],
-                selected_class_ids=config["class_ids"])
+    canonical = config["mode"] != "SMOKE"
+    prefix = "canonical" if canonical else "smoke"
+    bundle_root = layout["manifests"].parent
+    if config["runtime_inputs"]["real_access"] == "cache_only":
+        bundle = load_real_bundle(bundle_root, canonical=canonical,
+                                  expected_identity=config.get("real_bundle_identity"))
+        real_train, real_val = bundle.train, bundle.validation
+        print("Verified cache-only real bundle; no source JPEG access:", len(real_train), len(real_val), flush=True)
     else:
-        rt, rv, mapping, meta = prepare_canonical_manifests(*args)
-    prefix = "smoke" if config["mode"] == "SMOKE" else "canonical"
-    snapshot(config, prefix + "_real", [layout["manifests"]], with_code=True)
-    real_train, real_val = RealDataset(config["imagenet_root"], rt), RealDataset(config["imagenet_root"], rv)
-    if config["use_real_cache"]:
-        from .real_cache import CachedRealDataset, prepare_real_cache, verify_real_cache
-        datasets = []
-        for split, rows in (("train", rt), ("val", rv)):
-            cache = layout["real_cache"] / split
-            prepare_real_cache(config["imagenet_root"], rows, cache)
-            dataset = CachedRealDataset(config["imagenet_root"], rows, cache)
-            print(verify_real_cache(dataset, config["real_cache_verify_count"]))
-            datasets.append(dataset)
-        real_train, real_val = datasets
+        args = (config["imagenet_root"], layout["manifests"], config["class_index_json"], config["dataset_version"])
+        kwargs = dict(val_solution_csv=config["val_solution_csv"])
+        if canonical:
+            rt, rv, mapping, meta = prepare_canonical_manifests(*args, **kwargs)
+        else:
+            rt, rv, mapping, meta = prepare_manifests(*args,
+                train_per_class=config["real_counts"][0], val_per_class=config["real_counts"][1],
+                seed=config["canonical_real_seed"], selected_class_ids=config["class_ids"], **kwargs)
+        snapshot(config, prefix + "_real", [layout["manifests"]], with_code=True)
+        real_train, real_val = RealDataset(config["imagenet_root"], rt), RealDataset(config["imagenet_root"], rv)
+        if config["use_real_cache"]:
+            datasets = []
+            for split, rows in (("train", rt), ("val", rv)):
+                cache = layout["real_cache"] / split
+                prepare_real_cache(config["imagenet_root"], rows, cache)
+                dataset = CachedRealDataset(config["imagenet_root"], rows, cache)
+                print(verify_real_cache(dataset, config["real_cache_verify_count"]))
+                datasets.append(dataset)
+            real_train, real_val = datasets
+            bundle = load_real_bundle(bundle_root, canonical=canonical)
+        else:
+            bundle = None
+    if bundle is not None:
+        if config.get("real_bundle_identity") not in (None, bundle.identity):
+            raise ValueError("Prepared real bundle differs from this run's pinned subset")
+        config["real_bundle_identity"] = bundle.identity
+        print("Fixed real bundle identity:", bundle.identity, flush=True)
+        # This archive now contains BOTH manifests and selected uint8 images.
         if config["export_real_cache"]:
-            snapshot(config, prefix + "_real_uint8", [layout["real_cache"]])
-    if torch.cuda.device_count() < len(config["generation_gpus"]):
-        raise RuntimeError("PILOT/FULL require two CUDA GPUs; SMOKE with real inputs requires one")
+            snapshot(config, prefix + "_real_uint8", [layout["manifests"], layout["real_cache"]])
+    write_json(Path(config["output"]) / "config.json", config)
     return real_train, real_val
 
 

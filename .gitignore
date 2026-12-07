@@ -1,5 +1,6 @@
 # Local inputs / experiment outputs
 U-ViT/
+uvit_weights/
 discr-grpo-mnist.ipynb
 data/
 datasets/
@@ -18,6 +19,7 @@ smoke_fake_caches/
 *.zip
 *.tar*
 *.tmp
+*.part
 *.log
 # Python and tools
 __pycache__/

@@ -9,21 +9,24 @@ from PIL import Image
 import torch
 from torch.utils.data import Dataset
 
-from .common import PREPROCESS, fingerprint, read_json, read_jsonl, sha256, write_json, write_jsonl
+from .common import PREPROCESS, atomic_write, fingerprint, read_json, read_jsonl, sha256, write_json, write_jsonl
+from .imagenet_input import IMAGENET_URL, ancillary_file, flat_validation_files
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif"}
 MANIFEST_NAMES = ["real_train_manifest.jsonl", "real_val_manifest.jsonl",
                   "class_mapping.json", "dataset_metadata.json"]
 
 
-def prepare_canonical_manifests(root, output, class_index_json, dataset_version):
+def prepare_canonical_manifests(root, output, class_index_json, dataset_version, val_solution_csv=None):
     """One immutable real subset shared by PILOT, FULL and future online work.
 
     No mode parameter: its identity is always 100/10 per all 1000 classes, seed 42.
     Committed settings/checksums are verified by prepare_manifests on every reuse.
     """
-    return prepare_manifests(root, output, class_index_json, dataset_version,
-                             train_per_class=100, val_per_class=10, seed=42)
+    options = dict(train_per_class=100, val_per_class=10, seed=42)
+    if val_solution_csv is not None:
+        options["val_solution_csv"] = val_solution_csv
+    return prepare_manifests(root, output, class_index_json, dataset_version, **options)
 
 
 def center_crop_arr(image, size=64):
@@ -70,7 +73,7 @@ def canonical_mapping(class_index_json):
     return [{"class_id": i, "wnid": w, "name": index[str(i)][1]} for i, w in enumerate(wnids)]
 
 
-def verify_rows(root, train, val, mapping, counts, verify_hashes=True):
+def verify_rows(root, train, val, mapping, counts, verify_hashes=True, check_sources=True):
     seen_paths, seen_hashes = set(), set()
     mapping = {m["class_id"]: m["wnid"] for m in mapping}
     for rows, split, count in [(train, "train", counts[0]), (val, "val", counts[1])]:
@@ -78,32 +81,45 @@ def verify_rows(root, train, val, mapping, counts, verify_hashes=True):
             raise ValueError(f"Wrong per-class count in {split}")
         for r in rows:
             p = Path(r["path"])
+            grouped = len(p.parts) >= 3 and p.parts[:2] == (split, r["wnid"])
+            flat_val = split == "val" and len(p.parts) == 2 and p.parts[0] == "val"
             if (r["split"] != split or r["wnid"] != mapping[r["class_id"]]
-                    or len(p.parts) < 3 or p.parts[:2] != (split, r["wnid"])):
+                    or not (grouped or flat_val) or p.is_absolute() or ".." in p.parts
+                    or not re.fullmatch(r"[0-9a-f]{64}", r["sha256"])
+                    or r.get("source_filename", p.name) != p.name):
                 raise ValueError(f"Class/split mapping mismatch: {r}")
-            path = safe_path(root, r["path"])
+            path = safe_path(root, r["path"]) if check_sources else None
             if r["path"] in seen_paths or r["sha256"] in seen_hashes:
                 raise ValueError("Duplicate path/content within or across real splits")
-            if not path.is_file() or (verify_hashes and sha256(path) != r["sha256"]):
+            if check_sources and (not path.is_file() or (verify_hashes and sha256(path) != r["sha256"])):
                 raise ValueError(f"Missing/modified real file: {path}")
             seen_paths.add(r["path"])
             seen_hashes.add(r["sha256"])
 
 
 def prepare_manifests(root, output, class_index_json, dataset_version, train_per_class=100,
-                      val_per_class=10, seed=42, selected_class_ids=None):
+                      val_per_class=10, seed=42, selected_class_ids=None, val_solution_csv=None):
     """Persist a subset once. Reuse verifies bytes and refuses changed settings.
 
-    ImageNet must be extracted to train/WNID/* and val/WNID/* using official
-    validation ground truth. Flat validation directories are deliberately rejected.
+    Read original train/WNID and either val/WNID or flat val with LOC_val_solution.csv.
+    No image is moved, copied or extracted into a new dataset structure.
     """
     root, output = Path(root), Path(output)
     mapping = canonical_mapping(class_index_json)
     all_wnids = {r["wnid"] for r in mapping}
-    for split in ("train", "val"):
-        folders = {p.name for p in (root / split).iterdir() if p.is_dir()}
-        if folders != all_wnids:
-            raise ValueError(f"{split} must contain exactly the canonical 1000 WNID directories")
+    train_folders = {p.name for p in (root / "train").iterdir() if p.is_dir()}
+    if train_folders != all_wnids:
+        raise ValueError("train must contain exactly the canonical 1000 WNID directories")
+    val_folders = {p.name for p in (root / "val").iterdir() if p.is_dir()}
+    flat_val = not val_folders
+    validation_groups = None
+    if flat_val:
+        val_solution_csv = val_solution_csv or ancillary_file(root, "LOC_val_solution.csv")
+        if val_solution_csv is None:
+            raise ValueError("Flat validation requires LOC_val_solution.csv")
+        validation_groups = flat_validation_files(root, val_solution_csv, mapping)
+    elif val_folders != all_wnids:
+        raise ValueError("val must contain exactly the canonical 1000 WNID directories or be flat with CSV labels")
     if selected_class_ids is not None:
         selected = set(selected_class_ids)
         if not selected or not selected <= set(range(1000)):
@@ -114,6 +130,9 @@ def prepare_manifests(root, output, class_index_json, dataset_version, train_per
                 "train_per_class": train_per_class, "val_per_class": val_per_class,
                 "class_ids": [r["class_id"] for r in mapping],
                 "canonical_index_sha256": sha256(class_index_json), "preprocess": PREPROCESS}
+    if flat_val:
+        settings["validation_layout"] = "flat_csv"
+        settings["validation_labels_sha256"] = sha256(val_solution_csv)
     if not dataset_version:
         raise ValueError("Record the actual dataset release/source in dataset_version")
     metadata_file = output / "dataset_metadata.json"
@@ -135,9 +154,10 @@ def prepare_manifests(root, output, class_index_json, dataset_version, train_per
             rng = random.Random(split_seed)
             rows[split] = []
             for m in mapping:
-                files = sorted((p for p in (root / split / m["wnid"]).rglob("*")
-                                if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS),
-                               key=lambda p: p.relative_to(root).as_posix())
+                candidates = validation_groups[m["wnid"]] if split == "val" and flat_val else (
+                    p for p in (root / split / m["wnid"]).rglob("*")
+                    if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS)
+                files = sorted(candidates, key=lambda p: p.relative_to(root).as_posix())
                 if len(files) < count:
                     raise ValueError(f"Not enough {split} images: {m['wnid']}")
                 for p in sorted(rng.sample(files, count)):
@@ -145,7 +165,8 @@ def prepare_manifests(root, output, class_index_json, dataset_version, train_per
                     if split == "train" and p.name.split("_")[0] != m["wnid"]:
                         raise ValueError(f"Filename disagrees with official U-ViT mapping: {p}")
                     rows[split].append({"path": p.relative_to(root).as_posix(), "split": split,
-                                        "class_id": m["class_id"], "wnid": m["wnid"], "sha256": sha256(p)})
+                                        "class_id": m["class_id"], "wnid": m["wnid"], "sha256": sha256(p),
+                                        "source_filename": p.name})
         train, val = rows["train"], rows["val"]
         # Source bytes have just been hashed above; avoid reading the selected
         # ~110k original images several times on initial creation.
@@ -153,8 +174,16 @@ def prepare_manifests(root, output, class_index_json, dataset_version, train_per
         write_jsonl(output / MANIFEST_NAMES[0], train)
         write_jsonl(output / MANIFEST_NAMES[1], val)
         write_json(output / "class_mapping.json", mapping)
+        index_copy = output / "canonical_class_index.json"
+        atomic_write(index_copy, lambda f: f.write(Path(class_index_json).read_bytes()))
         meta = {"settings": settings, "split_seeds": {"train": seed, "val": seed + 1},
-                "manifest_sha256": {n: sha256(output / n) for n in MANIFEST_NAMES[:3]}}
+                "manifest_sha256": {n: sha256(output / n) for n in MANIFEST_NAMES[:3] + ["canonical_class_index.json"]},
+                "source_provenance": {"dataset_version": dataset_version,
+                    "validation_layout": "flat_csv" if flat_val else "class_folders",
+                    "source_reference": IMAGENET_URL if flat_val else None,
+                    "validation_labels_filename": Path(val_solution_csv).name if flat_val else None,
+                    "validation_labels_sha256": sha256(val_solution_csv) if flat_val else None,
+                    "class_mapping": "original U-ViT sorted WNIDs, zero-based IDs"}}
         write_json(metadata_file, meta)
     if reused:
         verify_rows(root, train, val, mapping, (train_per_class, val_per_class))

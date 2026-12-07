@@ -59,3 +59,18 @@
 Конечная CNN на конечном dataset лишь приближает это отношение. Высокая accuracy
 не доказывает точность density ratio. Поэтому сохраняются raw logits, saturation,
 generalization gap и held-out per-class metrics.
+
+## Original Kaggle input / portable real bundle
+
+The [official competition data description](https://www.kaggle.com/competitions/imagenet-object-localization-challenge/data)
+specifies flat validation images and LOC_val_solution.csv containing ImageId and
+PredictionString (WNID plus box coordinates, possibly multiple same-class boxes).
+The reader uses WNIDs only for class labels; localization boxes do not affect crop.
+The bundled [standard ImageNet class index](https://storage.googleapis.com/download.tensorflow.org/data/imagenet_class_index.json)
+contains the reference 1000 WNIDs/names. Its zero-based sorted order is checked against
+U-ViT's convention; competition one-based class numbers are not used.
+
+[gdown](https://github.com/wkentaro/gdown/tree/v5.2.0) is used only to fetch the official
+public checkpoint ID when no suitable local/Input file exists. Upstream files are
+never patched. Integrity/shape/finite checks and observed SHA are distinct from a
+trusted external release checksum, which remains optional and user-supplied.
