@@ -8,9 +8,10 @@ from .common import atomic_write, read_json, sha256, write_json
 
 
 class CheckpointStore:
-    def __init__(self, root):
+    def __init__(self, root, alias_prefix="discriminator"):
         self.root = Path(root)
         self.index = self.root / "checkpoint_index.json"
+        self.alias_prefix = alias_prefix
 
     def recover(self):
         if not self.index.exists():
@@ -23,7 +24,7 @@ class CheckpointStore:
             source = self.root / record["file"]
             if not source.is_file() or sha256(source) != record["sha256"]:
                 raise ValueError(f"Committed checkpoint is missing/corrupt: {source}")
-            alias = self.root / f"discriminator_{key}.pt"
+            alias = self.root / f"{self.alias_prefix}_{key}.pt"
             if not alias.exists() or sha256(alias) != record["sha256"]:
                 atomic_write(alias, lambda f, p=source: f.write(p.read_bytes()))
         return index
@@ -47,7 +48,7 @@ class CheckpointStore:
         for key in ("last", "best"):
             if index[key] is not None:
                 source = self.root / index[key]["file"]
-                atomic_write(self.root / f"discriminator_{key}.pt", lambda f, p=source: f.write(p.read_bytes()))
+                atomic_write(self.root / f"{self.alias_prefix}_{key}.pt", lambda f, p=source: f.write(p.read_bytes()))
             hook(f"after_{key}_alias")
         retained = {r["file"] for r in (index["last"], index["best"]) if r is not None}
         for old in (self.root / "transactions").glob("*.pt"):

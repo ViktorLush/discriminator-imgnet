@@ -9,6 +9,22 @@ is reusable by a future online discriminator.
 [Notebook](notebooks/discriminator_pretraining.ipynb) · [Validation](docs/VALIDATION_REPORT.md)
 · [Audit](docs/CODE_AUDIT.md) · [References](docs/REFERENCE_NOTES.md)
 
+## Conditional discriminator on completed datasets
+
+The new [Kaggle notebook](notebooks/imagenet64_conditional_discriminator.ipynb)
+trains a **645633-parameter projection discriminator** from the completed real/fake
+uint8 bundles, with seeded blur/noise augmentation. Attach the two saved datasets
+and Run All on one T4; no U-ViT, generation, ImageNet preparation or sampler review.
+It saves resumable conditional best/last checkpoints, full validation,
+blur/noise and class-conditioning diagnostics, and one checksummed final ZIP in
+separate directories. Scratch is the default; old-checkpoint warm start/comparison
+and an augmentation-disabled ablation are optional.
+
+[Conditional run/config/resume guide](docs/CONDITIONAL_DISCRIMINATOR.md) ·
+[Conditional validation report](docs/CONDITIONAL_VALIDATION.md)
+
+The procedure below continues to describe the original unconditional experiment.
+
 ## Install and layout
 
 ```bash
@@ -18,7 +34,8 @@ python -m pip install -e .
 python -m pytest -q
 ```
 
-Python ≥3.10. requirements.txt is the sole dependency list, also read by pyproject.
+Python ≥3.10. requirements.txt is the full dependency list, also read by pyproject.
+The independent conditional notebook uses the subset in requirements-conditional.txt.
 It includes ml-collections, einops, absl-py and **gdown>=5.2,<6**. Kaggle's compatible
 CUDA torch is kept rather than forcibly reinstalled. Observed versions are logged.
 
@@ -38,7 +55,7 @@ docs/
 ```
 
 All executable code is imported from this package. The notebook has no embedded
-source, model definition, training-loop copy or sys.path injection. Workers use
+source, model definition or training-loop copy. Workers use
 `python -m discriminator_imgnet.generate_fake`. No datasets, weights, checkpoints,
 caches or nested upstream repositories are tracked.
 

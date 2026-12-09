@@ -1,0 +1,7 @@
+# Cache-only training; Kaggle supplies torch. No generator/downloader dependencies.
+torch>=2.1,<3
+numpy>=1.24,<3
+Pillow>=9.5,<14
+tqdm>=4.65,<5
+scikit-learn>=1.2,<2
+matplotlib>=3.7,<4
